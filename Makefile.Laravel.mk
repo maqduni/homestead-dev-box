@@ -7,6 +7,13 @@
 ENV_FILE = ./server/.env
 include $(ENV_FILE)
 
+# Make's `include` preserves trailing whitespace before inline `#` comments in
+# the .env file (e.g. `PROD_HOST=1.2.3.4 # new box` becomes "1.2.3.4 "), which
+# then breaks commands like rsync/ssh. Strip the vars we interpolate.
+PROD_USER   := $(strip $(PROD_USER))
+PROD_HOST   := $(strip $(PROD_HOST))
+PROD_FOLDER := $(strip $(PROD_FOLDER))
+
 # Constants
 XDEBUG_PARAMS='"-dxdebug.mode=debug -dxdebug.start_with_request=yes -dxdebug.client_port=9003 -dxdebug.client_host=$(APP_DEBUG_REMOTE_HOST) -dxdebug.discover_client_host=false -dxdebug.idekey=$(APP_DEBUG_IDE_KEY)"'
 
@@ -40,7 +47,7 @@ deploy_server_finish:
 #
 # todo: dev_configure to run all configuration commands to set up dev instance?
 dev_vm_up:
-	(cd $(HOMESTEAD_BOX_FOLDER) && vagrant up)
+	(cd $(HOMESTEAD_BOX_FOLDER) && vagrant up && make rsync-auto)
 dev_vm_halt:
 	(cd $(HOMESTEAD_BOX_FOLDER) && vagrant halt)
 
@@ -171,15 +178,15 @@ create_horizon_worker:
 
 # On the new prod box (Noble 26.04) the Laravel scheduler runs via cron, not
 # supervisor — so `laravel_schedule-worker:*` doesn't exist as a group there.
-# The leading `-` tells make to ignore the "No such group" error and continue,
-# so this target stays compatible with both the old supervisor-based layout
-# and the new cron-based one.
+# The `|| echo` branch swallows supervisorctl's "no such group" error cleanly
+# and prints a breadcrumb instead, so this target stays compatible with both
+# the old supervisor-based layout and the new cron-based one.
 restart_supervisor_workers:
 	sudo supervisorctl restart laravel_queue-worker:*
-	-sudo supervisorctl restart laravel_schedule-worker:*
+	sudo supervisorctl restart laravel_schedule-worker:* 2>/dev/null || echo "  (no laravel_schedule-worker — scheduler runs via cron on new prod)"
 stop_supervisor_workers:
 	sudo supervisorctl stop laravel_queue-worker:*
-	-sudo supervisorctl stop laravel_schedule-worker:*
+	sudo supervisorctl stop laravel_schedule-worker:* 2>/dev/null || echo "  (no laravel_schedule-worker — scheduler runs via cron on new prod)"
 
 dev_create_queue_worker:
 	make dev_sc CMD='cd $(DEV_FOLDER); make create_queue_worker APP_FOLDER="$(DEV_FOLDER)" APP_USER="vagrant"'
