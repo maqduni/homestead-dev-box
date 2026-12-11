@@ -13,6 +13,19 @@ include $(ENV_FILE)
 PROD_USER   := $(strip $(PROD_USER))
 PROD_HOST   := $(strip $(PROD_HOST))
 PROD_FOLDER := $(strip $(PROD_FOLDER))
+DB_DATABASE := $(strip $(DB_DATABASE))
+DB_USERNAME := $(strip $(DB_USERNAME))
+DB_PASSWORD := $(strip $(DB_PASSWORD))
+
+# bash (not sh/dash) for process substitution in MYSQL_AUTH, and pipefail so a
+# failed `mysqldump | gzip` aborts `deploy` instead of writing an empty backup.
+SHELL := /bin/bash
+.SHELLFLAGS := -o pipefail -c
+
+# Pass DB credentials from .env to mysql/mysqldump via an in-memory option file,
+# so the password never appears in `ps` output or triggers the CLI warning.
+# Must be the first option on the command line.
+MYSQL_AUTH = --defaults-extra-file=<(printf '[client]\nuser=%s\npassword=%s\n' '$(DB_USERNAME)' '$(DB_PASSWORD)')
 
 # Constants
 XDEBUG_PARAMS='"-dxdebug.mode=debug -dxdebug.start_with_request=yes -dxdebug.client_port=9003 -dxdebug.client_host=$(APP_DEBUG_REMOTE_HOST) -dxdebug.discover_client_host=false -dxdebug.idekey=$(APP_DEBUG_IDE_KEY)"'
@@ -89,10 +102,12 @@ dev_db_restore_from_prod:
 db_backup:
 	mkdir -p $(BACKUP_FOLDER)
 	$(eval BACKUP_NAME := $(DB_DATABASE)_$(shell date '+%Y%m%d_%H%M%S'))
-	mysqldump $(DB_DATABASE) | gzip > $(BACKUP_FOLDER)/$(BACKUP_NAME).sql.gz
+	@echo "mysqldump $(DB_DATABASE) > $(BACKUP_FOLDER)/$(BACKUP_NAME).sql.gz"
+	@mysqldump $(MYSQL_AUTH) --single-transaction --no-tablespaces $(DB_DATABASE) | gzip > $(BACKUP_FOLDER)/$(BACKUP_NAME).sql.gz
 db_restore:
 	# make db_restore BACKUP_NAME=
-	mysql $(DB_DATABASE) < $(BACKUP_NAME).sql
+	@echo "mysql $(DB_DATABASE) < $(BACKUP_NAME).sql"
+	@mysql $(MYSQL_AUTH) $(DB_DATABASE) < $(BACKUP_NAME).sql
 db_download_from_prod:
 	# make db_download_from_prod BACKUP_NAME=
 	mkdir -p $(BACKUP_FOLDER)
